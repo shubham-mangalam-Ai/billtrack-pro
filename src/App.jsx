@@ -73,6 +73,7 @@ function normalizeContractor(c) {
 }
 const DEFAULT_SITES = ["Skyline Residency - Tower A", "Skyline Residency - Tower B", "Green Valley Phase 2", "Metro Business Park"];
 const BILL_TYPES = ["RA Bill", "Final Bill", "Material Bill", "Other"];
+const BILL_CATEGORIES = ["Admin Bill", "Purchase Bill", "Contract Bill"];
 const NAV_ITEMS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
   { id: "bills", label: "All Bills", icon: FileText },
@@ -726,11 +727,15 @@ function BillMiniList({ bills }) {
 
 /* ------------------------------ All Bills ------------------------------ */
 
+const PAGE_SIZE = 50;
+
 function AllBills({ bills, onOpen, setActive, onDelete, profile, users, onAccept, onReject, onTransfer, onClose }) {
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [projectFilter, setProjectFilter] = useState("All");
+  const [categoryFilter, setCategoryFilter] = useState("All");
   const [showFilters, setShowFilters] = useState(false);
+  const [page, setPage] = useState(0);
 
   const projectOptions = useMemo(() => {
     const names = Array.from(new Set(bills.map(b => b.site).filter(Boolean))).sort();
@@ -742,8 +747,17 @@ function AllBills({ bills, onOpen, setActive, onDelete, profile, users, onAccept
       .join(" ").toLowerCase().includes(q.toLowerCase());
     const matchStatus = statusFilter === "All" || b.status === statusFilter;
     const matchProject = projectFilter === "All" || b.site === projectFilter;
-    return matchQ && matchStatus && matchProject;
+    const matchCategory = categoryFilter === "All" || b.billCategory === categoryFilter;
+    return matchQ && matchStatus && matchProject && matchCategory;
   });
+
+  // Reset to page 1 whenever a filter/search changes, so the viewer never
+  // gets stranded on a now-empty or now-irrelevant later page.
+  useEffect(() => { setPage(0); }, [q, statusFilter, projectFilter, categoryFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const clampedPage = Math.min(page, totalPages - 1);
+  const pageBills = filtered.slice(clampedPage * PAGE_SIZE, (clampedPage + 1) * PAGE_SIZE);
 
   const exportCsv = () => {
     const header = ["Bill ID", "Vendor/Contractor", "Site", "Bill Type", "Bill Date", "Net Amount", "Status", "Current Holder", "Days Pending"];
@@ -788,6 +802,10 @@ function AllBills({ bills, onOpen, setActive, onDelete, profile, users, onAccept
           <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} className={inputCls + " sm:w-56"}>
             {projectOptions.map(p => <option key={p} value={p}>{p === "All" ? "All Projects" : p}</option>)}
           </select>
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={inputCls + " sm:w-48"}>
+            <option value="All">All Categories</option>
+            {BILL_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
         </div>
         {showFilters && (
           <div className="flex flex-wrap gap-2 pt-1">
@@ -804,54 +822,77 @@ function AllBills({ bills, onOpen, setActive, onDelete, profile, users, onAccept
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         {filtered.length === 0 ? <Empty text="No bills found. Try adjusting your search or filters." /> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100">
-                  <th className="px-5 py-3 font-semibold">Bill ID</th>
-                  <th className="px-5 py-3 font-semibold">Vendor/Contractor / Site</th>
-                  <th className="px-5 py-3 font-semibold">Amount</th>
-                  <th className="px-5 py-3 font-semibold">Status</th>
-                  <th className="px-5 py-3 font-semibold">Holder</th>
-                  <th className="px-5 py-3 font-semibold">Pending</th>
-                  <th className="px-5 py-3 font-semibold">Action</th>
-                  <th className="px-5 py-3 font-semibold text-right">Delete</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((b, idx) => {
-                  const days = daysBetween(b.dateReceived, Date.now());
-                  return (
-                    <tr key={b.id + "_" + idx} onClick={() => onOpen(b.id)} className="border-b border-slate-50 last:border-0 hover:bg-slate-50 cursor-pointer">
-                      <td className="px-5 py-3 font-mono text-xs font-semibold" style={{ color: NAVY }}>{b.id}</td>
-                      <td className="px-5 py-3">
-                        <div className="font-medium text-slate-700">{b.contractor}</div>
-                        <div className="text-xs text-slate-400">{b.site}</div>
-                      </td>
-                      <td className="px-5 py-3 font-semibold" style={{ color: NAVY }}>{fmtINR(b.netAmount)}</td>
-                      <td className="px-5 py-3"><Badge status={b.status} /></td>
-                      <td className="px-5 py-3 text-slate-500">{holderDisplay(b, users)}</td>
-                      <td className="px-5 py-3">
-                        {isOpenBill(b) ? <span className={`font-semibold ${days > 15 ? "text-red-600" : days > 7 ? "text-amber-600" : "text-slate-600"}`}>{days}d</span> : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-5 py-3">
-                        <BillAssignmentAction bill={b} profile={profile} users={users} onAccept={onAccept} onReject={onReject} onTransfer={onTransfer} onClose={onClose} />
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        <button
-                          onClick={(e) => handleDeleteClick(e, b)}
-                          title={`Delete bill ${b.id}`}
-                          className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100">
+                    <th className="px-5 py-3 font-semibold">Bill ID</th>
+                    <th className="px-5 py-3 font-semibold">Vendor/Contractor / Site</th>
+                    <th className="px-5 py-3 font-semibold">Amount</th>
+                    <th className="px-5 py-3 font-semibold">Status</th>
+                    <th className="px-5 py-3 font-semibold">Holder</th>
+                    <th className="px-5 py-3 font-semibold">Pending</th>
+                    <th className="px-5 py-3 font-semibold">Action</th>
+                    <th className="px-5 py-3 font-semibold text-right">Delete</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageBills.map((b, idx) => {
+                    const days = daysBetween(b.dateReceived, Date.now());
+                    return (
+                      <tr key={b.id + "_" + idx} onClick={() => onOpen(b.id)} className="border-b border-slate-50 last:border-0 hover:bg-slate-50 cursor-pointer">
+                        <td className="px-5 py-3 font-mono text-xs font-semibold" style={{ color: NAVY }}>{b.id}</td>
+                        <td className="px-5 py-3">
+                          <div className="font-medium text-slate-700">{b.contractor}</div>
+                          <div className="text-xs text-slate-400">{b.site}</div>
+                        </td>
+                        <td className="px-5 py-3 font-semibold" style={{ color: NAVY }}>{fmtINR(b.netAmount)}</td>
+                        <td className="px-5 py-3"><Badge status={b.status} /></td>
+                        <td className="px-5 py-3 text-slate-500">{holderDisplay(b, users)}</td>
+                        <td className="px-5 py-3">
+                          {isOpenBill(b) ? <span className={`font-semibold ${days > 15 ? "text-red-600" : days > 7 ? "text-amber-600" : "text-slate-600"}`}>{days}d</span> : <span className="text-slate-300">—</span>}
+                        </td>
+                        <td className="px-5 py-3">
+                          <BillAssignmentAction bill={b} profile={profile} users={users} onAccept={onAccept} onReject={onReject} onTransfer={onTransfer} onClose={onClose} />
+                        </td>
+                        <td className="px-5 py-3 text-right">
+                          <button
+                            onClick={(e) => handleDeleteClick(e, b)}
+                            title={`Delete bill ${b.id}`}
+                            className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between px-5 py-3 border-t border-slate-100 text-sm">
+                <span className="text-slate-500">Page {clampedPage + 1} of {totalPages} · {filtered.length} bills total</span>
+                <div className="flex gap-2">
+                  <button
+                    disabled={clampedPage === 0}
+                    onClick={() => setPage(p => Math.max(0, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-medium disabled:opacity-40 hover:bg-slate-50"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    disabled={clampedPage >= totalPages - 1}
+                    onClick={() => setPage(p => p + 1)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-medium disabled:opacity-40 hover:bg-slate-50"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -871,7 +912,7 @@ function downloadCsv(filename, header, rows) {
 
 function RegisterBill({ onCreate, nextId, contractors, sites }) {
   const [form, setForm] = useState({
-    contractor: "", site: "", building: "", contractorBillNo: "",
+    contractor: "", site: "", billCategory: "", contractorBillNo: "",
     billType: "RA Bill", billDate: new Date().toISOString().slice(0, 10),
     grossAmount: "", otherDeductions: "", submittedBy: "", remarks: "",
   });
@@ -901,8 +942,8 @@ function RegisterBill({ onCreate, nextId, contractors, sites }) {
   const submit = async (e) => {
     e.preventDefault();
     if (submitting) return; // already in progress — ignore any extra click
-    if (!form.contractor || !form.site) {
-      setError("Please select a Vendor/Contractor and a Site before submitting.");
+    if (!form.contractor || !form.site || !form.billCategory) {
+      setError("Please select a Vendor/Contractor, a Site, and a Bill Category before submitting.");
       return;
     }
     setError("");
@@ -959,7 +1000,12 @@ function RegisterBill({ onCreate, nextId, contractors, sites }) {
                 {sites.map(s => <option key={s}>{s}</option>)}
               </select>
             </Field>
-            <Field label="Building / Wing"><input className={inputCls} value={form.building} onChange={e => set("building", e.target.value)} /></Field>
+            <Field label="Bill Category" required>
+              <select className={inputCls} value={form.billCategory} onChange={e => set("billCategory", e.target.value)}>
+                <option value="">Select Category</option>
+                {BILL_CATEGORIES.map(c => <option key={c}>{c}</option>)}
+              </select>
+            </Field>
             <Field label="Vendor/Contractor Bill Number"><input className={inputCls} value={form.contractorBillNo} onChange={e => set("contractorBillNo", e.target.value)} /></Field>
             <Field label="Bill Type" required>
               <select className={inputCls} value={form.billType} onChange={e => set("billType", e.target.value)}>
@@ -1210,7 +1256,7 @@ function BillDetail({ bill, onBack, onTransition, onDelete, profile, users, onAc
         <div className="space-y-5">
           <SectionCard title="Bill Summary" icon={FileText}>
             <dl className="text-sm space-y-2.5">
-              {[["Work Order", bill.workOrder], ["PO Number", bill.po], ["Vendor/Contractor Bill No.", bill.contractorBillNo],
+              {[["Bill Category", bill.billCategory], ["Work Order", bill.workOrder], ["PO Number", bill.po], ["Vendor/Contractor Bill No.", bill.contractorBillNo],
               ["Bill Date", fmtDate(bill.billDate)], ["Gross Amount", fmtINR(bill.grossAmount)],
               ["Other Deductions", "- " + fmtINR(bill.otherDeductions)], ["Net Payable", fmtINR(bill.netAmount)]].map(([k, v]) => (
                 <div key={k} className="flex justify-between"><dt className="text-slate-400">{k}</dt><dd className="font-medium text-right">{v || "—"}</dd></div>
@@ -1276,6 +1322,7 @@ const REPORT_TABS = [
 function Reports({ bills, users, canSeePerformance }) {
   const [tab, setTab] = useState("register");
   const [projectFilter, setProjectFilter] = useState("All");
+  const [categoryFilter, setCategoryFilter] = useState("All");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -1288,6 +1335,7 @@ function Reports({ bills, users, canSeePerformance }) {
 
   const filteredBills = useMemo(() => {
     let result = projectFilter === "All" ? bills : bills.filter(b => b.site === projectFilter);
+    if (categoryFilter !== "All") result = result.filter(b => b.billCategory === categoryFilter);
     if (dateFrom) {
       const fromTime = new Date(dateFrom).getTime();
       result = result.filter(b => b.billDate >= fromTime);
@@ -1298,7 +1346,7 @@ function Reports({ bills, users, canSeePerformance }) {
       result = result.filter(b => b.billDate <= toTime);
     }
     return result;
-  }, [bills, projectFilter, dateFrom, dateTo]);
+  }, [bills, projectFilter, categoryFilter, dateFrom, dateTo]);
 
   return (
     <div className="space-y-5">
@@ -1310,6 +1358,10 @@ function Reports({ bills, users, canSeePerformance }) {
         <div className="flex items-center gap-2 flex-wrap">
           <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} className={inputCls + " sm:w-56"}>
             {projectOptions.map(p => <option key={p} value={p}>{p === "All" ? "All Projects" : p}</option>)}
+          </select>
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={inputCls + " sm:w-48"}>
+            <option value="All">All Categories</option>
+            {BILL_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
           <button onClick={() => window.print()} className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap">
             <FileText size={15} /> Print / PDF
@@ -1371,23 +1423,55 @@ function ReportShell({ title, count, onExport, children }) {
 }
 
 function Table({ cols, rows }) {
+  const [page, setPage] = useState(0);
   if (rows.length === 0) return <Empty />;
+
+  // Clamping (rather than resetting via an effect) means a report that
+  // shrinks after a filter change never strands the viewer on a now-empty
+  // page, without needing to track exactly what changed.
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const clampedPage = Math.min(page, totalPages - 1);
+  const pageRows = rows.slice(clampedPage * PAGE_SIZE, (clampedPage + 1) * PAGE_SIZE);
+
   return (
-    <div className="overflow-x-auto -mx-5 -mb-5">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100">
-            {cols.map(c => <th key={c} className="px-5 py-3 font-semibold whitespace-nowrap">{c}</th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i} className="border-b border-slate-50 last:border-0">
-              {r.map((v, j) => <td key={j} className="px-5 py-3 whitespace-nowrap">{v}</td>)}
+    <div>
+      <div className="overflow-x-auto -mx-5 -mb-5">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100">
+              {cols.map(c => <th key={c} className="px-5 py-3 font-semibold whitespace-nowrap">{c}</th>)}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {pageRows.map((r, i) => (
+              <tr key={i} className="border-b border-slate-50 last:border-0">
+                {r.map((v, j) => <td key={j} className="px-5 py-3 whitespace-nowrap">{v}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between px-5 py-3 -mx-5 -mb-5 mt-3 border-t border-slate-100 text-sm">
+          <span className="text-slate-500">Page {clampedPage + 1} of {totalPages} · {rows.length} rows total</span>
+          <div className="flex gap-2">
+            <button
+              disabled={clampedPage === 0}
+              onClick={() => setPage(p => Math.max(0, p - 1))}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-medium disabled:opacity-40 hover:bg-slate-50"
+            >
+              Previous
+            </button>
+            <button
+              disabled={clampedPage >= totalPages - 1}
+              onClick={() => setPage(p => p + 1)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-medium disabled:opacity-40 hover:bg-slate-50"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1407,18 +1491,50 @@ function billDelayInfo(bill) {
   return { over: false, label: "On Track" };
 }
 
+// The TAT shown here is deliberately NOT based on the Bill Date (that's what
+// Delay Days already covers). This instead measures how long the bill has
+// sat with whoever currently holds it — from the date of the last thing that
+// happened to it (accept/transfer/etc.), which is the closest record of
+// "when it actually arrived with them". Each role gets its own target from
+// TAT_TARGETS (7 days for most roles, 3 for Billing Manager); a role with no
+// specific target on file defaults to 7.
+function holderTatInfo(bill, users) {
+  if (!isOpenBill(bill)) return null;
+  const lastEntry = bill.history[bill.history.length - 1];
+  if (!lastEntry) return null;
+  const daysWithHolder = daysBetween(lastEntry.date, Date.now());
+  let role = null;
+  if (bill.assignedTo) {
+    const person = users.find(u => u.id === bill.assignedTo);
+    role = person?.designation;
+  } else {
+    role = currentHolder(bill); // unclaimed — fall back to the workflow-stage role
+  }
+  const target = TAT_TARGETS[normalizeRole(role)] ?? 7;
+  if (daysWithHolder > target) {
+    const over = daysWithHolder - target;
+    return { over: true, label: `${over} day${over === 1 ? "" : "s"} over (${target}d TAT)` };
+  }
+  return { over: false, label: `On Track (${target}d TAT)` };
+}
+
 function BillRegisterReport({ bills, users }) {
-  const cols = ["Bill ID", "Bill No.", "Vendor/Contractor", "Site", "Type", "Bill Date", "Amount", "Status", "Holder", "Delay Days"];
+  const cols = ["Bill ID", "Bill No.", "Category", "Vendor/Contractor", "Site", "Type", "Bill Date", "Amount", "Status", "Holder", "Delay Days", "Holder TAT"];
   const rows = bills.map(b => {
     const d = billDelayInfo(b);
     const delayCell = !d ? <span className="text-slate-300">—</span> : (
       <span className={`font-semibold ${d.over ? "text-red-600" : "text-green-600"}`}>{d.label}</span>
     );
-    return [b.id, b.contractorBillNo || "—", b.contractor, b.site, b.billType, fmtDate(b.billDate), fmtINR(b.netAmount), <Badge key={b.id} status={b.status} />, holderDisplay(b, users), delayCell];
+    const t = holderTatInfo(b, users);
+    const tatCell = !t ? <span className="text-slate-300">—</span> : (
+      <span className={`font-semibold ${t.over ? "text-red-600" : "text-green-600"}`}>{t.label}</span>
+    );
+    return [b.id, b.contractorBillNo || "—", b.billCategory || "—", b.contractor, b.site, b.billType, fmtDate(b.billDate), fmtINR(b.netAmount), <Badge key={b.id} status={b.status} />, holderDisplay(b, users), delayCell, tatCell];
   });
   return <ReportShell title="Bill Register Report" count={bills.length} onExport={() => downloadCsv("bill-register.csv", cols, bills.map(b => {
     const d = billDelayInfo(b);
-    return [b.id, b.contractorBillNo || "", b.contractor, b.site, b.billType, fmtDate(b.billDate), b.netAmount, b.status, holderDisplay(b, users), d ? d.label : "-"];
+    const t = holderTatInfo(b, users);
+    return [b.id, b.contractorBillNo || "", b.billCategory || "", b.contractor, b.site, b.billType, fmtDate(b.billDate), b.netAmount, b.status, holderDisplay(b, users), d ? d.label : "-", t ? t.label : "-"];
   }))}>
     <Table cols={cols} rows={rows} />
   </ReportShell>;
@@ -2371,7 +2487,8 @@ export default function App({ user, onLogout }) {
       const id = makeBillId(nextSeq);
       newId = id;
       const bill = {
-        id, contractor: form.contractor, site: form.site, building: form.building,
+        id, contractor: form.contractor, site: form.site, building: form.building || "",
+        billCategory: form.billCategory || "",
         workOrder: form.workOrder || "", po: form.po || "", contractorBillNo: form.contractorBillNo,
         billType: form.billType, billDate: new Date(form.billDate).getTime(), billPeriod: form.billPeriod || "",
         grossAmount: form.grossAmount, gst: Number(form.gst) || 0, tds: Number(form.tds) || 0, otherDeductions: form.otherDeductions,
