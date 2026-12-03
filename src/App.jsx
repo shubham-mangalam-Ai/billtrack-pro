@@ -179,7 +179,7 @@ const isTerminalRole = (designation) => {
 // - "Report" -> Reports page
 // Roles not listed here (Head Office Reception, Accountant) get none of these.
 const CAN_REGISTER_BILLS = ["super admin", "director", "site billing engineer", "head office billing engineer", "billing manager", "admin", "site reception", "store keeper", "purchase officer"];
-const CAN_SEE_REPORTS = ["super admin", "director", "site billing engineer", "head office billing engineer", "billing manager"];
+const CAN_SEE_REPORTS = ["super admin", "director", "site billing engineer", "head office billing engineer", "billing manager", "admin"];
 const CAN_MANAGE_CONTRACTORS = ["super admin", "director", "site billing engineer", "head office billing engineer", "billing manager", "admin", "site reception", "store keeper", "purchase officer"];
 const CAN_SEE_MANAGEMENT_DASHBOARD = ["super admin", "director"];
 
