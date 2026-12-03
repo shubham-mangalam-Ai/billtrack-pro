@@ -1518,8 +1518,16 @@ function holderTatInfo(bill, users) {
   return { over: false, label: `On Track (${target}d TAT)` };
 }
 
+// First time the bill's status became the given value, per its own history
+// log — used for the two "arrived at this department" milestone columns
+// below. Returns null if the bill hasn't reached that status yet.
+function stageEntryDate(bill, status) {
+  const entry = bill.history.find(h => h.newStatus === status);
+  return entry ? entry.date : null;
+}
+
 function BillRegisterReport({ bills, users }) {
-  const cols = ["Bill ID", "Bill No.", "Category", "Vendor/Contractor", "Site", "Type", "Bill Date", "Amount", "Status", "Holder", "Delay Days", "Holder TAT"];
+  const cols = ["Bill ID", "Bill No.", "Category", "Vendor/Contractor", "Site", "Type", "Bill Date", "Amount", "Status", "Holder", "Bill received at HO Billing", "Bill Received at Account", "Delay Days", "Holder TAT"];
   const rows = bills.map(b => {
     const d = billDelayInfo(b);
     const delayCell = !d ? <span className="text-slate-300">—</span> : (
@@ -1529,12 +1537,16 @@ function BillRegisterReport({ bills, users }) {
     const tatCell = !t ? <span className="text-slate-300">—</span> : (
       <span className={`font-semibold ${t.over ? "text-red-600" : "text-green-600"}`}>{t.label}</span>
     );
-    return [b.id, b.contractorBillNo || "—", b.billCategory || "—", b.contractor, b.site, b.billType, fmtDate(b.billDate), fmtINR(b.netAmount), <Badge key={b.id} status={b.status} />, holderDisplay(b, users), delayCell, tatCell];
+    const hoDate = stageEntryDate(b, "HO Checking");
+    const acctDate = stageEntryDate(b, "Sent to Accounts");
+    return [b.id, b.contractorBillNo || "—", b.billCategory || "—", b.contractor, b.site, b.billType, fmtDate(b.billDate), fmtINR(b.netAmount), <Badge key={b.id} status={b.status} />, holderDisplay(b, users), hoDate ? fmtDate(hoDate) : "—", acctDate ? fmtDate(acctDate) : "—", delayCell, tatCell];
   });
   return <ReportShell title="Bill Register Report" count={bills.length} onExport={() => downloadCsv("bill-register.csv", cols, bills.map(b => {
     const d = billDelayInfo(b);
     const t = holderTatInfo(b, users);
-    return [b.id, b.contractorBillNo || "", b.billCategory || "", b.contractor, b.site, b.billType, fmtDate(b.billDate), b.netAmount, b.status, holderDisplay(b, users), d ? d.label : "-", t ? t.label : "-"];
+    const hoDate = stageEntryDate(b, "HO Checking");
+    const acctDate = stageEntryDate(b, "Sent to Accounts");
+    return [b.id, b.contractorBillNo || "", b.billCategory || "", b.contractor, b.site, b.billType, fmtDate(b.billDate), b.netAmount, b.status, holderDisplay(b, users), hoDate ? fmtDate(hoDate) : "", acctDate ? fmtDate(acctDate) : "", d ? d.label : "-", t ? t.label : "-"];
   }))}>
     <Table cols={cols} rows={rows} />
   </ReportShell>;
