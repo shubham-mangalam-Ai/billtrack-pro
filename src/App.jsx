@@ -1518,11 +1518,26 @@ function holderTatInfo(bill, users) {
   return { over: false, label: `On Track (${target}d TAT)` };
 }
 
-// First time the bill's status became the given value, per its own history
-// log — used for the two "arrived at this department" milestone columns
-// below. Returns null if the bill hasn't reached that status yet.
-function stageEntryDate(bill, status) {
-  const entry = bill.history.find(h => h.newStatus === status);
+// "Bill received at HO Billing" / "Bill Received at Account" need the date
+// the bill first arrived with someone in that department. This app does NOT
+// reliably advance bill.status through workflow stages (Accept/Transfer keep
+// status unchanged — only an explicit stage-transition or Close does) — the
+// real record of who had the bill and when is each history entry's `role`
+// (set to the acting person's own designation on Accept/Transfer/Close/
+// Reject). So "received at a department" is read off `role`, not `status`.
+// Matched loosely (normalized, substring) because this app's history has
+// used both "Head Office Billing Engineer" (current designation spelling)
+// and older "HO Billing Engineer"-style labels for the same role.
+function isHoBillingRole(role) {
+  const r = normalizeRole(role);
+  return r.includes("ho billing") || r.includes("head office billing");
+}
+function isAccountsRole(role) {
+  const r = normalizeRole(role);
+  return r.includes("account"); // covers "Accountant" and "Accounts"
+}
+function roleArrivalDate(bill, matchesRole) {
+  const entry = bill.history.find(h => matchesRole(h.role));
   return entry ? entry.date : null;
 }
 
@@ -1537,15 +1552,15 @@ function BillRegisterReport({ bills, users }) {
     const tatCell = !t ? <span className="text-slate-300">—</span> : (
       <span className={`font-semibold ${t.over ? "text-red-600" : "text-green-600"}`}>{t.label}</span>
     );
-    const hoDate = stageEntryDate(b, "HO Checking");
-    const acctDate = stageEntryDate(b, "Sent to Accounts");
+    const hoDate = roleArrivalDate(b, isHoBillingRole);
+    const acctDate = roleArrivalDate(b, isAccountsRole);
     return [b.id, b.contractorBillNo || "—", b.billCategory || "—", b.contractor, b.site, b.billType, fmtDate(b.billDate), fmtINR(b.netAmount), <Badge key={b.id} status={b.status} />, holderDisplay(b, users), hoDate ? fmtDate(hoDate) : "—", acctDate ? fmtDate(acctDate) : "—", delayCell, tatCell];
   });
   return <ReportShell title="Bill Register Report" count={bills.length} onExport={() => downloadCsv("bill-register.csv", cols, bills.map(b => {
     const d = billDelayInfo(b);
     const t = holderTatInfo(b, users);
-    const hoDate = stageEntryDate(b, "HO Checking");
-    const acctDate = stageEntryDate(b, "Sent to Accounts");
+    const hoDate = roleArrivalDate(b, isHoBillingRole);
+    const acctDate = roleArrivalDate(b, isAccountsRole);
     return [b.id, b.contractorBillNo || "", b.billCategory || "", b.contractor, b.site, b.billType, fmtDate(b.billDate), b.netAmount, b.status, holderDisplay(b, users), hoDate ? fmtDate(hoDate) : "", acctDate ? fmtDate(acctDate) : "", d ? d.label : "-", t ? t.label : "-"];
   }))}>
     <Table cols={cols} rows={rows} />
