@@ -1239,18 +1239,6 @@ function BillDetail({ bill, onBack, onTransition, onDelete, profile, users, onAc
             </SectionCard>
           )}
 
-          {bill.payment && (
-            <SectionCard title="Payment Details" icon={IndianRupee}>
-              <div className="grid sm:grid-cols-2 gap-3 text-sm">
-                <div><span className="text-slate-400">Payment Date: </span>{fmtDate(bill.payment.date)}</div>
-                <div><span className="text-slate-400">Paid Amount: </span><span className="font-semibold">{fmtINR(bill.payment.amount)}</span></div>
-                <div><span className="text-slate-400">UTR Number: </span><span className="font-mono">{bill.payment.utr}</span></div>
-                <div><span className="text-slate-400">Voucher: </span>{bill.payment.voucher}</div>
-                <div><span className="text-slate-400">Mode: </span>{bill.payment.mode}</div>
-                <div><span className="text-slate-400">Bank: </span>{bill.payment.bankDetails}</div>
-              </div>
-            </SectionCard>
-          )}
         </div>
 
         <div className="space-y-5">
@@ -1536,7 +1524,11 @@ function isAccountsRole(role) {
   const r = normalizeRole(role);
   return r.includes("account"); // covers "Accountant" and "Accounts"
 }
-function roleArrivalDate(bill, matchesRole) {
+function roleArrivalDate(bill, matchesRole, users) {
+  // Only counts once someone with this role has actually clicked Accept (or
+  // Transferred/Closed it onward) — i.e. there's a history entry recorded
+  // under their own role. A bill merely transferred to them, still awaiting
+  // their Accept, does NOT count yet — intentional, per explicit decision.
   const entry = bill.history.find(h => matchesRole(h.role));
   return entry ? entry.date : null;
 }
@@ -1552,15 +1544,15 @@ function BillRegisterReport({ bills, users }) {
     const tatCell = !t ? <span className="text-slate-300">—</span> : (
       <span className={`font-semibold ${t.over ? "text-red-600" : "text-green-600"}`}>{t.label}</span>
     );
-    const hoDate = roleArrivalDate(b, isHoBillingRole);
-    const acctDate = roleArrivalDate(b, isAccountsRole);
+    const hoDate = roleArrivalDate(b, isHoBillingRole, users);
+    const acctDate = roleArrivalDate(b, isAccountsRole, users);
     return [b.id, b.contractorBillNo || "—", b.billCategory || "—", b.contractor, b.site, b.billType, fmtDate(b.billDate), fmtINR(b.netAmount), <Badge key={b.id} status={b.status} />, holderDisplay(b, users), hoDate ? fmtDate(hoDate) : "—", acctDate ? fmtDate(acctDate) : "—", delayCell, tatCell];
   });
   return <ReportShell title="Bill Register Report" count={bills.length} onExport={() => downloadCsv("bill-register.csv", cols, bills.map(b => {
     const d = billDelayInfo(b);
     const t = holderTatInfo(b, users);
-    const hoDate = roleArrivalDate(b, isHoBillingRole);
-    const acctDate = roleArrivalDate(b, isAccountsRole);
+    const hoDate = roleArrivalDate(b, isHoBillingRole, users);
+    const acctDate = roleArrivalDate(b, isAccountsRole, users);
     return [b.id, b.contractorBillNo || "", b.billCategory || "", b.contractor, b.site, b.billType, fmtDate(b.billDate), b.netAmount, b.status, holderDisplay(b, users), hoDate ? fmtDate(hoDate) : "", acctDate ? fmtDate(acctDate) : "", d ? d.label : "-", t ? t.label : "-"];
   }))}>
     <Table cols={cols} rows={rows} />
