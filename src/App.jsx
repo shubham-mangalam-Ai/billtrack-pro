@@ -2405,6 +2405,15 @@ export default function App({ user, onLogout }) {
   // starts once the previous call has fully saved — no two calls ever race.
   const billsWriteQueueRef = useRef(Promise.resolve());
   const withFreshBills = useCallback((mutate) => {
+    // Show the result on screen immediately (optimistic update), on top of
+    // whatever's currently loaded — so Accept/Reject/Transfer/etc. feel
+    // instant instead of waiting for the round-trip to Supabase. The real,
+    // safe save below (fetch-latest → apply → save) still happens in the
+    // background and is what actually lands in the database; when it
+    // finishes it sets the authoritative state again, which is normally
+    // identical to this preview and so causes no visible change.
+    setBills((current) => mutate(current));
+
     const run = async () => {
       let latest = bills;
       try {
