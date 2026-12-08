@@ -2403,17 +2403,17 @@ export default function App({ user, onLogout }) {
   // when it saves, it silently erases the first action. billsWriteQueueRef
   // chains every call after the one before it, so a call's own fetch only
   // starts once the previous call has fully saved — no two calls ever race.
+  // REVERTED: an earlier version of this also showed each action on screen
+  // immediately (optimistic update) before the save finished, to make
+  // Accept/Reject/Transfer feel instant. That reintroduced the exact
+  // "a bill's accept silently disappears" bug: if action A's background
+  // save (which overwrites the WHOLE bills array) finishes after action B
+  // was optimistically shown but before B's own save has run, A's save
+  // wipes out B's not-yet-persisted optimistic change. Waiting for the real
+  // save before updating the screen is slower but always correct, which
+  // matters more here — so back to that.
   const billsWriteQueueRef = useRef(Promise.resolve());
   const withFreshBills = useCallback((mutate) => {
-    // Show the result on screen immediately (optimistic update), on top of
-    // whatever's currently loaded — so Accept/Reject/Transfer/etc. feel
-    // instant instead of waiting for the round-trip to Supabase. The real,
-    // safe save below (fetch-latest → apply → save) still happens in the
-    // background and is what actually lands in the database; when it
-    // finishes it sets the authoritative state again, which is normally
-    // identical to this preview and so causes no visible change.
-    setBills((current) => mutate(current));
-
     const run = async () => {
       let latest = bills;
       try {
