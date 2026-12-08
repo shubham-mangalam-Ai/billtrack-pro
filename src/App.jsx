@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   LayoutGrid, FileText, PlusCircle, BarChart3, ShieldCheck, Users, Building2,
   Truck, CalendarDays, Settings, HelpCircle, Menu, X, Bell, LogOut, Search,
@@ -2392,16 +2392,33 @@ export default function App({ user, onLogout }) {
   // the latest data from Supabase immediately before applying each change
   // closes that gap — the mutation is always applied on top of what's
   // actually there right now, not what this tab last happened to load.
-  const withFreshBills = useCallback(async (mutate) => {
-    let latest = bills;
-    try {
-      const res = await storage.get("billtrack:bills", true);
-      if (res && res.value) latest = dedupeBillsById(JSON.parse(res.value));
-    } catch (e) {
-      console.error("Failed to refresh bills before saving — proceeding with the local copy:", e);
-    }
-    const next = mutate(latest);
-    await persist(next);
+  // Every bill mutation (Accept/Reject/Transfer/Close/...) goes through this.
+  // Each call fetches the LATEST bills from Supabase before applying its own
+  // change, so one stale browser tab can't silently overwrite another tab's
+  // concurrent edit. But that protection only works if calls run one at a
+  // time: if two clicks fire in quick succession (e.g. clicking Accept on
+  // two different bills within the same second), BOTH calls could start
+  // their "fetch latest" before either one's save finishes — the second
+  // fetch then reads data that doesn't yet include the first action, and
+  // when it saves, it silently erases the first action. billsWriteQueueRef
+  // chains every call after the one before it, so a call's own fetch only
+  // starts once the previous call has fully saved — no two calls ever race.
+  const billsWriteQueueRef = useRef(Promise.resolve());
+  const withFreshBills = useCallback((mutate) => {
+    const run = async () => {
+      let latest = bills;
+      try {
+        const res = await storage.get("billtrack:bills", true);
+        if (res && res.value) latest = dedupeBillsById(JSON.parse(res.value));
+      } catch (e) {
+        console.error("Failed to refresh bills before saving — proceeding with the local copy:", e);
+      }
+      const next = mutate(latest);
+      await persist(next);
+    };
+    const chained = billsWriteQueueRef.current.then(run, run);
+    billsWriteQueueRef.current = chained.catch(() => {});
+    return chained;
   }, [bills, persist]);
 
   const persistProjects = useCallback(async (next) => {
