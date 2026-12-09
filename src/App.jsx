@@ -2314,9 +2314,12 @@ export default function App({ user, onLogout }) {
           // Clean the duplicates out of Supabase itself too, so this isn't
           // just a display-side fix — the next person to load the app
           // (and this same session, if it reloads) sees them already gone
-          // for good, not silently re-filtered every time.
+          // for good, not silently re-filtered every time. Routed through
+          // withFreshBills (not a raw storage.set) so this background
+          // cleanup can never silently overwrite a bill action someone is
+          // doing at the exact same moment — it safely merges instead.
           if (deduped.length !== parsed.length) {
-            await storage.set("billtrack:bills", JSON.stringify(deduped), true);
+            withFreshBills((latestFromServer) => dedupeBillsById(latestFromServer));
           }
         } else {
           const seeded = seedBills();
@@ -2375,60 +2378,64 @@ export default function App({ user, onLogout }) {
     })();
   }, []);
 
-  const persist = useCallback(async (next) => {
-    setBills(next);
-    try { await storage.set("billtrack:bills", JSON.stringify(next), true); } catch (e) { console.error("Failed to save bills:", e); }
-  }, []);
-
-  // Every bill mutation (Accept/Reject/Transfer/Close/delete/create/etc.)
-  // goes through this instead of reading the component's own `bills` state
-  // directly. With several people using the app at once, each browser tab
-  // holds its own in-memory copy of all bills, which goes stale the moment
-  // ANYONE else changes ANYTHING — and persist() always writes the FULL
-  // array, so saving from a stale copy would silently undo whatever that
-  // other person just did (this is what made a transferred bill appear to
-  // "come back to the sender" on its own: the sender's tab was sitting on an
-  // older snapshot and some unrelated action of theirs re-saved it). Pulling
-  // the latest data from Supabase immediately before applying each change
-  // closes that gap — the mutation is always applied on top of what's
-  // actually there right now, not what this tab last happened to load.
-  // Every bill mutation (Accept/Reject/Transfer/Close/...) goes through this.
-  // Each call fetches the LATEST bills from Supabase before applying its own
-  // change, so one stale browser tab can't silently overwrite another tab's
-  // concurrent edit. But that protection only works if calls run one at a
-  // time: if two clicks fire in quick succession (e.g. clicking Accept on
-  // two different bills within the same second), BOTH calls could start
-  // their "fetch latest" before either one's save finishes — the second
-  // fetch then reads data that doesn't yet include the first action, and
-  // when it saves, it silently erases the first action. billsWriteQueueRef
-  // chains every call after the one before it, so a call's own fetch only
-  // starts once the previous call has fully saved — no two calls ever race.
-  // REVERTED: an earlier version of this also showed each action on screen
-  // immediately (optimistic update) before the save finished, to make
-  // Accept/Reject/Transfer feel instant. That reintroduced the exact
-  // "a bill's accept silently disappears" bug: if action A's background
-  // save (which overwrites the WHOLE bills array) finishes after action B
-  // was optimistically shown but before B's own save has run, A's save
-  // wipes out B's not-yet-persisted optimistic change. Waiting for the real
-  // save before updating the screen is slower but always correct, which
-  // matters more here — so back to that.
+  // Every bill mutation (Accept/Reject/Transfer/Close/delete/create/the
+  // duplicate-cleanup-on-load/etc.) goes through this instead of writing
+  // bills to Supabase directly. Bills are shared company-wide data: anyone's
+  // tab, or a background cleanup running on page load, can save a change at
+  // any moment — and a save always writes the FULL bills array. Two things
+  // protect against one save silently erasing another:
+  //
+  // 1. billsWriteQueueRef chains every call in this TAB after the one
+  //    before it, so if this tab fires two actions in quick succession,
+  //    the second one's "fetch latest" only starts once the first one has
+  //    fully finished saving — they can't race each other.
+  //
+  // 2. storage.trySet is a "save only if nobody else saved since I last
+  //    read" (compare-and-swap on the row's updated_at). This is what
+  //    protects against a DIFFERENT tab/device/user (or this tab's own
+  //    page-load duplicate cleanup) saving in between this call's fetch and
+  //    its save — the exact gap the queue above can't close, because it
+  //    only knows about calls made from this one tab. If trySet reports a
+  //    conflict, we just re-fetch the new latest data, re-apply the same
+  //    change on top of it, and try again — so a slow save never loses
+  //    someone else's work, it just quietly retries.
   const billsWriteQueueRef = useRef(Promise.resolve());
   const withFreshBills = useCallback((mutate) => {
     const run = async () => {
-      let latest = bills;
-      try {
-        const res = await storage.get("billtrack:bills", true);
-        if (res && res.value) latest = dedupeBillsById(JSON.parse(res.value));
-      } catch (e) {
-        console.error("Failed to refresh bills before saving — proceeding with the local copy:", e);
+      const MAX_ATTEMPTS = 8;
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        let latest = bills;
+        let expectedUpdatedAt = null;
+        try {
+          const res = await storage.get("billtrack:bills", true);
+          if (res && res.value) {
+            latest = dedupeBillsById(JSON.parse(res.value));
+            expectedUpdatedAt = res.updated_at;
+          }
+        } catch (e) {
+          console.error("Failed to refresh bills before saving — proceeding with the local copy:", e);
+        }
+        const next = mutate(latest);
+        try {
+          const result = await storage.trySet("billtrack:bills", JSON.stringify(next), expectedUpdatedAt, true);
+          if (result.ok) {
+            setBills(next);
+            return;
+          }
+          // Someone else saved between our read and our write attempt —
+          // loop around and redo the change on top of what's there now.
+        } catch (e) {
+          console.error("Failed to save bills:", e);
+          setBills(next); // best-effort so the click isn't a silent dead end
+          return;
+        }
       }
-      const next = mutate(latest);
-      await persist(next);
+      console.error("Gave up saving bills after repeated conflicting writes");
     };
     const chained = billsWriteQueueRef.current.then(run, run);
     billsWriteQueueRef.current = chained.catch(() => {});
     return chained;
-  }, [bills, persist]);
+  }, [bills]);
 
   const persistProjects = useCallback(async (next) => {
     setProjects(next);
